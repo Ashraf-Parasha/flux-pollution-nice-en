@@ -1,0 +1,850 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{report-ash}   % shared report style (black and white text, colour in figures)
+\usepackage{pgfplotstable}
+\usepackage{placeins}
+\usepgfplotslibrary{groupplots,fillbetween}
+
+\pgfplotstableread{data/hourly_profile.dat}\profile
+\pgfplotstableread{data/monthly_profile.dat}\monthly
+\pgfplotstableread{data/adjusted_monthly.dat}\adjusted
+\pgfplotstableread{data/lockdown.dat}\lockdown
+\pgfplotstableread{data/forecast.dat}\forecast
+\pgfplotstableread{data/forecast_obs.dat}\observed
+\pgfplotstableread{data/forcing.dat}\forcing
+\pgfplotstableread{data/cross_section.dat}\crosssec
+\pgfplotstableread{data/inverse.dat}\inverse
+\pgfplotstableread{data/unit_exposure.dat}\expo
+\pgfplotstableread{data/optim_promenade_extended_5_22.dat}\optP
+\pgfplotstableread{data/optim_street_extended_5_22.dat}\optS
+\pgfplotstableread{data/flux_no2.dat}\flows
+\pgfplotstableread{data/mstl_week.dat}\week
+
+\begin{document}
+\reporttitle{Optimising Transport and Logistics Flows in Nice\\ While Reducing Air Pollution}
+            {Time series, advection-diffusion equation and linear programming on real data}
+            {}
+
+\begin{keybox}
+\textbf{In short.} At the AtmoSud station on the Promenade des Anglais, nitrogen dioxide (NO$_2$), the traffic
+pollutant par excellence, fell from $37.1$ to $18.3$~µg/m$^3$ as an annual mean between 2019 and 2026. At equal
+weather, it falls by \textbf{10\% per year}, even though traffic on the A8 motorway at Nice keeps rising ($+1.9\%$
+between 2023 and 2024). The first lockdown of 2020 serves as a natural experiment: NO$_2$ dropped by
+\textbf{57\%}, fine particles did not fall, and ozone rose by 16\%. Traffic therefore explains at least 57\% of
+the measured NO$_2$. The SARIMAX model forecasts \textbf{$11.9$~µg/m$^3$ in 2030} (95\% interval: $9.1$ to
+$15.3$), below the future EU limit of 20~µg/m$^3$ but still above the WHO guideline (10~µg/m$^3$). An
+advection-diffusion equation calibrated on the measurements shows that the \emph{timing} of emissions matters as
+much as their volume: by shifting deliveries to the hours when the air is best renewed, a linear programme
+reduces the exposure of Promenade residents by \textbf{37\%} and that of residents of an inner street by
+\textbf{12\%}, without a single vehicle fewer on the road.
+\end{keybox}
+
+%=============================================================
+\section{Problem statement}
+
+Nice packs onto a narrow coastal strip, squeezed between the sea and the hills, nearly $350{,}000$ inhabitants,
+an international airport, a port, several million tourists a year and the A8 motorway, which remains the only
+major east-west route on the Côte d'Azur. Everything that moves, from residents commuting to work to the vans
+supplying shops, uses a network constrained by the relief. The result is dense traffic, and air pollution whose
+main signature is nitrogen dioxide (NO$_2$), emitted mostly by engines, especially diesel ones.
+
+The subject of this work takes up the question of an internship carried out in Nice: \emph{how can transport and
+logistics flows be organised to reduce pollution without bringing the city to a standstill?} The classic levers
+are well known: reduce the number of vehicles (shift to the tramway), make them cleaner (low-emission zone,
+electric deliveries) or have them travel \emph{at other times}. This last lever is the cheapest and the least
+studied. It rests on a simple physical idea: the same gram of pollutant emitted at noon, when the air mixes over
+several hundred metres of height and the sea breeze blows, does not produce the same concentration as one
+emitted at 7~pm, when the air layer settles over the city.
+
+\begin{keybox}
+\textbf{Question.} How can transport and logistics flows in Nice be optimised while reducing air pollution?
+Concretely: (1) how do flows and pollution vary over hours, days and years, and what can be expected for 2030?
+(2) what share of pollution is due to traffic? (3) for the same volume of deliveries, which hourly schedule
+minimises the exposure of residents?
+\end{keybox}
+
+To answer, the report brings together four mathematical tools, each serving one sub-question: \emph{time series}
+analysis to describe and forecast, a \emph{natural experiment} (the 2020 lockdown) to measure the link between
+traffic and pollution, a \emph{partial differential equation} to describe how the pollutant is transported in
+the air, and a \emph{linear programme} to choose delivery slots. Everything is computed in Python on real, open,
+free and continuously updated data: re-running the code is enough to redo the study with the latest available
+days.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=0.45cm, >=Stealth, every node/.append style={minimum height=1.35cm}]
+  \node[block, text width=2.5cm] (p) {Hourly pollution\\{\footnotesize AtmoSud via OpenAQ\\2019-2026}};
+  \node[block, text width=2.5cm, below=0.25cm of p] (m) {Weather\\{\footnotesize NOAA GFS, Nice\\airport station}};
+  \node[block, text width=2.5cm, below=0.25cm of m] (o) {Activities, roads\\{\footnotesize Overture Maps,\\TMJA counts}};
+  \node[block, text width=2.7cm, right=1.0cm of p, fill=colorA!12, draw=colorA] (s) {Time series\\{\footnotesize MSTL, weather\\adjustment, SARIMAX}};
+  \node[block, text width=2.7cm, right=1.0cm of m, fill=colorC!12, draw=colorC] (e) {PDE\\{\footnotesize advection-diffusion,\\inverse problem}};
+  \node[block, text width=2.7cm, right=1.0cm of o, fill=colorB!12, draw=colorB] (l) {Optimisation\\{\footnotesize linear programme\\for deliveries}};
+  \node[block, text width=2.6cm, right=1.0cm of e, fill=colorD!12, draw=colorD] (r) {2030 scenarios\\{\footnotesize flows, NO$_2$,\\exposure}};
+  \draw[->, thick] (p) -- (s); \draw[->, thick] (m) -- (s); \draw[->, thick] (m) -- (e); \draw[->, thick] (p.east) -- (e.west);
+  \draw[->, thick] (o) -- (l); \draw[->, thick, colorC] (e) -- (l);
+  \draw[->, thick, colorA] (s.east) -- (r); \draw[->, thick, colorC] (e) -- (r); \draw[->, thick, colorB] (l.east) -- (r);
+\end{tikzpicture}
+\caption{Processing pipeline: three families of data, three mathematical tools, one synthesis in scenarios.}
+\label{fig:pipeline}
+\end{figure}
+
+%=============================================================
+\section{Definitions}
+
+\begin{defn}{Nitrogen dioxide (NO$_2$), nitrogen oxides (NO$_x$)}
+A reddish-brown gas that irritates the airways. Engines mainly emit nitric oxide (NO), which turns into NO$_2$
+within minutes on contact with ozone; together they form NO$_x$. In cities, most NO$_x$ comes from road traffic,
+which makes NO$_2$ the best tracer of traffic. It is measured in micrograms per cubic metre of air (µg/m$^3$).
+\end{defn}
+
+\begin{defn}{Fine particles (PM2.5) and ozone (O$_3$)}
+PM2.5 are dust particles less than 2.5 micrometres in diameter; they come from heating, industry, agriculture,
+distant sand and, only in part, from vehicles (brakes, tyres, exhaust). Ozone is emitted by nobody: it forms in
+sunlight from NO$_x$ and other gases, and is destroyed locally by the fresh NO from exhaust pipes. This is why
+ozone is often higher when traffic falls.
+\end{defn}
+
+\begin{defn}{Traffic station, background station}
+A \emph{traffic} station is placed at the side of a major road to measure what passers-by breathe: this is the
+case of \emph{Nice Promenade des Anglais}. An \emph{urban background} station is placed away from main roads to
+measure the general pollution of the city: this is the role of \emph{Nice Arson}, near the port. The difference
+between the two indicates the contribution of the road itself.
+\end{defn}
+
+\begin{defn}{Reference thresholds}
+Since 2021, the World Health Organization has recommended an annual mean NO$_2$ below \textbf{10~µg/m$^3$} and a
+daily mean below \textbf{25~µg/m$^3$}. The current EU limit value is 40~µg/m$^3$ as an annual mean; the revised
+EU directive of 2024 lowers it to \textbf{20~µg/m$^3$ from 2030}.
+\end{defn}
+
+\begin{defn}{Time series, seasonality, trend}
+A time series is a sequence of measurements ordered in time, here one value per hour. It mixes a \emph{trend}
+(slow change over years), \emph{seasonalities} (repeating patterns: the 24-hour day, the 7-day week, the year)
+and an unpredictable \emph{residual}. Separating them means \emph{decomposing} the series.
+\end{defn}
+
+\begin{defn}{Boundary layer and ventilation}
+The boundary layer is the slice of air close to the ground in which pollutants mix. It is thick in the afternoon
+(several hundred metres, as air heated by the ground rises) and thin at night (less than 100~m). The
+\emph{ventilation}, the product of wind speed and the thickness of this layer, measures the ability of the
+atmosphere to dilute what is released into it.
+\end{defn}
+
+\begin{defn}{Sea breeze and land breeze}
+On a coastline, land heats up faster than the sea during the day: air rises above the city and marine air comes
+in to replace it. This is the sea breeze, which blows from the sea towards the land in the afternoon. At night,
+the phenomenon reverses and the land breeze pushes the city's air out to sea.
+\end{defn}
+
+\begin{defn}{Natural experiment and effect}
+A natural experiment is an external event that abruptly changes a variable, as if an experimenter had done it:
+the March 2020 lockdown emptied the roads without changing the weather or the other sources. The measured
+\emph{effect} is the relative change in pollution during this episode, all else being equal.
+\end{defn}
+
+\begin{defn}{Advection-diffusion equation}
+A partial differential equation (PDE) that describes how a quantity, here the concentration of a pollutant, is
+\emph{carried} by the wind (advection), \emph{spread} by air eddies (diffusion), \emph{destroyed} or removed
+upwards (loss) and \emph{fed} by emissions (source).
+\end{defn}
+
+\begin{defn}{Inverse problem and regularisation}
+The \emph{forward} problem computes pollution from emissions. The \emph{inverse} problem goes back from the
+measurements to the emissions that explain them. It is often ill-posed: several very different emission profiles
+reproduce the measurements almost equally well. \emph{Regularisation} adds a preference (here: a smooth hourly
+profile) to choose a plausible solution.
+\end{defn}
+
+\begin{defn}{Linear programme and shadow price}
+A linear programme looks for the values of non-negative variables that minimise a linear function (the cost)
+subject to linear constraints (equalities and inequalities). The \emph{shadow price} of a constraint indicates how
+much the optimal cost would change if the constraint were relaxed by one unit.
+\end{defn}
+
+\begin{defn}{Urban logistics and TMJA}
+Urban logistics covers all deliveries and collections of goods in the city, carried out mainly by vans and heavy
+goods vehicles. The TMJA (\emph{trafic moyen journalier annuel}, annual average daily traffic) is the average
+number of vehicles passing a point on a road each day, published by the French Ministry of Transport.
+\end{defn}
+
+%=============================================================
+\section{Methods}
+
+\subsection{Data}
+
+All sources are free, require no registration, and are downloaded by the script \texttt{download.py}, which on
+a second pass only fetches the missing days. The official French sites (data.gouv.fr, insee.fr, the
+Metropolis's open data) and several weather services (Open-Meteo, Météo-France, met.no) cannot be reached from
+the computing environment: we use their public copies on open-data servers instead.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Sources used.}
+\label{tab:sources}
+\begin{tabular}{@{}p{3.2cm}p{6.6cm}p{4.6cm}@{}}
+\toprule
+Data & Content & Source and update \\
+\midrule
+Pollution & Hourly NO$_2$, PM2.5 at Nice Promenade (traffic); NO$_2$, O$_3$, PM2.5 at Nice Arson (background), January 2019 -- November 2026, $45{,}660$ hours of NO$_2$ at the Promenade & AtmoSud, OpenAQ archive on Amazon S3; daily, about two weeks' delay \\
+Model weather & 10~m wind, boundary-layer height at 00 and 12 UTC (2021-2026), and at the four daily analyses over the last year & NOAA GFS, public archive on S3; four times a day \\
+Measured weather & Daily temperatures and rainfall, Nice airport & NOAA GHCN-Daily; about two months' delay \\
+Traffic & TMJA counts on the A8 at Nice, 2022 to 2024 & French Ministry of Transport, GitHub mirror of the official file \\
+Activities and roads & $35{,}897$ geolocated establishments and $20{,}759$ road segments within the Nice area & Overture Maps (open licence), November 2026 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+INSEE's SIRENE register of establishments would have been the natural source for activities in Nice; it cannot be
+reached here and no public copy was found. Overture Maps, an open database built by several technology companies
+from public sources, replaces it: for each establishment it gives its category (retail, food, lodging,
+health\dots) and its position. Only establishments with a declared confidence above 0.5 are used.
+Figure~\ref{fig:map} shows their concentration in the centre and along the coast, served by a network that
+converges on the Promenade and the port.
+
+No hourly vehicle count within Nice is accessible. Local traffic is therefore read through its signature: the NO$_2$
+of the traffic station, from which the effect of the weather is removed, compared with the annual A8 counts for
+scale.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.86\linewidth]{../figures/activity_map.pdf}
+\caption{Activities that generate deliveries (shops, restaurants, hotels; Overture Maps) and the road network of
+Nice. Density is highest in the centre, between the Promenade and the port, where the two monitoring stations are
+located.}
+\label{fig:map}
+\end{figure}
+
+\subsection{A four-block approach}
+
+\textbf{Block 1, describe the flows and their pollution.} The hourly NO$_2$ series is decomposed into daily and
+weekly cycles and a trend (MSTL method), and working days, Saturdays and Sundays are compared. Days measured for at
+least 18 hours out of 24 give the daily means.
+
+\textbf{Block 2, separate weather from traffic.} A linear regression of the logarithm of daily NO$_2$ on
+ventilation, rain, temperature and the calendar (day of the week, public holidays, mid-August, annual cycle)
+isolates a ``constant weather'' trend, which reflects the change in emissions. The same model, extended with an
+indicator for the two lockdowns, measures the effect of the halt in traffic in 2020.
+
+\textbf{Block 3, forecast.} A monthly SARIMAX model, trained from 2019 to October 2026 and validated on 2025-2026,
+extends the series to 2030 with its confidence intervals. Combined with the A8 counts, it separates the change in
+the number of vehicles from the change in their unit emissions.
+
+\textbf{Block 4, understand and optimise the schedule.} An advection-diffusion equation on a cross-section
+perpendicular to the Promenade, driven by the observed breeze and boundary layer, is calibrated on the hourly NO$_2$
+profile through an inverse problem. For each hour, it gives the exposure of residents to one gram emitted at that
+hour. A linear programme then distributes deliveries between slots to minimise exposure. The code is in Python
+(\texttt{pandas}, \texttt{statsmodels}, \texttt{scipy}); the figures in this report are drawn directly from the
+files it produces.
+
+%=============================================================
+\section{Calculations}
+
+\subsection{Decomposition of the cycles}
+
+Let $y_t = \ln(1 + \mathrm{NO}_2(t))$ be the transformed hourly measurement (the logarithm makes the cycles
+additive and dampens the peaks). The MSTL decomposition (\emph{Multiple Seasonal-Trend decomposition using Loess})
+writes
+\begin{equation}
+y_t = T_t + S^{(24)}_t + S^{(168)}_t + R_t ,
+\end{equation}
+where $T_t$ is the slow trend, $S^{(24)}$ the daily cycle, $S^{(168)}$ the weekly cycle of $7\times 24$ hours and
+$R_t$ the residual. Each component is estimated by successive local smoothings; the variance share
+$\operatorname{Var}(S^{(24)})/\sum \operatorname{Var}(\cdot)$ tells which rhythm dominates. It is applied to the
+last full year, from December 2025 to November 2026.
+
+\subsection{Weather adjustment and lockdown effect}
+
+For day $d$, let $V_d$ be the mean ventilation of the 00 and 12 UTC analyses,
+$V = \lVert\mathbf{u}_{10}\rVert \times h_{\mathrm{BL}}$ (m$^2$/s), $P_d$ the rain indicator (more than one
+millimetre), $T_d$ the maximum temperature and $t_d$ time in years. The model is
+\begin{equation}
+\begin{aligned}
+\ln \mathrm{NO}_{2,d} = {}& \beta_0 + \beta_V \ln V_d + \beta_P P_d + \beta_T T_d
+ + \sum_{k=0}^{5}\gamma_k \mathbb{1}_{\{\text{day}=k\}} + \delta\, F_d \\
+ & + \sum_{m=1}^{2}\Big(a_m \cos\frac{2\pi m j_d}{365.25} + b_m \sin\frac{2\pi m j_d}{365.25}\Big) + \tau\, t_d + \varepsilon_d ,
+\end{aligned}
+\end{equation}
+where $F_d$ marks public holidays and $j_d$ is the day of the year. Thanks to the logarithm, $\beta_V$ is an
+\emph{elasticity} (doubling ventilation multiplies NO$_2$ by $2^{\beta_V}$) and $e^{\tau}-1$ is the annual trend
+in percent. Since the errors are correlated from one day to the next, standard errors are computed with the
+Newey-West method (7-day lag). The ``constant weather'' series is
+$\widehat{\mathrm{NO}}_{2,d} = \exp\big(\hat y_d(\bar V, \bar P, \bar T) + \hat\varepsilon_d\big)$: the residual
+of the day is kept but its weather is replaced by the average weather.
+
+For 2019-2020, the GFS model ventilation is not available; it is replaced by the station's daily temperature
+range $T_{\max} - T_{\min}$ (a clear, calm sky gives a large range and a stable atmosphere), and two indicators are
+added, $C^{(1)}_d$ (17 March -- 10 May 2020) and $C^{(2)}_d$ (30 October -- 14 December 2020). The effect of the
+first lockdown is $e^{\hat c_1} - 1$.
+
+If traffic accounts for a share $s$ of NO$_2$ and the lockdown reduced it by a fraction $f \le 1$, the observed drop
+is $\Delta = s f$. Since $f \le 1$, a lower bound follows without knowing $f$:
+\begin{equation}
+s \;\ge\; \Delta .
+\end{equation}
+
+\subsection{SARIMAX forecast}
+
+We work on the monthly mean $z_m = \ln \mathrm{NO}_{2,m}$ (months measured on at least 12 days). The chosen model,
+denoted SARIMAX$(1,0,0)\times(1,0,0)_{12}$, is autoregressive of order 1, seasonal of order 1 over 12 months, with
+exogenous variables:
+\begin{equation}
+(1-\phi B)(1-\Phi B^{12})\,\big(z_m - c - \tau t_m - \kappa\, C_m\big) = \eta_m ,
+\end{equation}
+where $\eta_m \sim \mathcal{N}(0,\sigma^2)$ is white noise, $B$ the backshift operator ($B z_m = z_{m-1}$), $\phi$
+links a month to the previous one, $\Phi$ to the same month of the previous year, $t_m$ is the linear trend and
+$C_m$ the fraction of the month spent in lockdown. The forecast of $z$ is Gaussian with mean $\mu$ and variance
+$s^2$; we return to µg/m$^3$ through $\mathbb{E}[\mathrm{NO}_2] = e^{\mu + s^2/2}$ (mean of a log-normal
+distribution), and the 95\% interval through $[e^{\mu - 1.96 s},\, e^{\mu + 1.96 s}]$. Validation trains up to
+the end of 2024 and forecasts the 21 measured months of 2025-2026, compared with the naive forecast ``same month
+last year''.
+
+\subsection{The advection-diffusion equation}
+
+Consider a horizontal cross-section perpendicular to the Promenade, with $x$ running from $-1$~km (at sea) to
+$+2$~km (in the city), the carriageway occupying $0 \le x < W = 40$~m. The concentration $c(x,t)$ in excess of the
+background follows
+\begin{equation}
+\frac{\partial c}{\partial t} + u(t)\,\frac{\partial c}{\partial x}
+ = K(t)\,\frac{\partial^2 c}{\partial x^2} - \frac{c}{\tau}
+ + \frac{q(t)}{W\,h(t)}\,\mathbb{1}_{[0,W)}(x),
+\qquad c(-1\,\mathrm{km},t) = c(2\,\mathrm{km},t) = 0 ,
+\label{eq:pde}
+\end{equation}
+with $u(t)$ the sea-to-land wind component (positive during the sea breeze), $h(t)$ the boundary-layer height,
+which dilutes emissions vertically, $K(t) = \max(K_0\, h(t)/\bar h,\ 10)$ the horizontal diffusivity
+($K_0 = 30$~m$^2$/s), $\tau = 2$~h an apparent lifetime (exchange with the air above, chemistry) and $q(t)$ the
+line emissions of traffic (mg per metre of road per second). The functions $u$ and $h$ are periodic splines through
+the one-year means of the four daily analyses of the GFS model.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[>=Stealth, scale=1]
+  % ground and sea
+  \fill[colorA!15] (-4,0) rectangle (0,-0.35);
+  \fill[black!10] (0,0) rectangle (8,-0.35);
+  \fill[black!45] (0,0) rectangle (0.9,-0.35);
+  \draw[thick] (-4,0) -- (8,0);
+  \node[font=\small] at (-2,-0.7) {sea, $x<0$};
+  \node[font=\small] at (0.45,-0.7) {road};
+  \node[font=\small] at (4.5,-0.7) {city, residents};
+  % buildings
+  \foreach \xx/\hh in {1.4/0.9,2.1/1.3,2.8/1.0,3.5/1.4,4.2/1.1,4.9/1.5,5.6/1.0,6.3/1.2,7.0/0.9}
+     \fill[black!25] (\xx,0) rectangle (\xx+0.45,\hh);
+  % boundary layer
+  \draw[colorB, thick, dashed] (-4,2.6) .. controls (0,2.7) and (4,2.9) .. (8,3.0);
+  \node[colorB, font=\small, anchor=south east] at (8,3.0) {top of the boundary layer $h(t)$};
+  \draw[<->, colorB] (7.6,0.05) -- (7.6,2.95);
+  % plume
+  \shade[left color=colorD!45, right color=colorD!0, opacity=0.8] (0,0) .. controls (1.5,0.9) and (3,1.3) .. (5.5,1.4) -- (5.5,0) -- cycle;
+  \node[colorD!80!black, font=\small] at (2.3,1.75) {plume $c(x,t)$};
+  % wind
+  \draw[->, very thick, colorA] (-3.4,1.4) -- (-1.6,1.4) node[midway, above, font=\small] {sea breeze, $u>0$};
+  \draw[->, very thick, colorC] (-1.6,0.7) -- (-3.4,0.7) node[midway, below, font=\small] {land breeze, $u<0$};
+  % source
+  \draw[->, thick] (0.45,-0.05) -- (0.45,0.55);
+  \node[font=\small, anchor=west] at (0.55,0.35) {$q(t)$};
+  % station
+  \fill[colorC] (0.75,0.2) circle (2.5pt);
+  \node[font=\scriptsize, anchor=south] at (0.75,2.05) {station};
+  \draw[black!50] (0.75,0.3) -- (0.75,2.05);
+  % diffusion
+  \draw[<->, thick, black!60] (5.6,0.7) -- (6.6,0.7) node[midway, above, font=\scriptsize] {$K(t)$};
+\end{tikzpicture}
+\caption{The advection-diffusion model in cross-section: the road emits $q(t)$, diluted in the boundary layer of
+height $h(t)$; the breeze carries the plume towards the city in the afternoon and towards the sea at night, and
+turbulence spreads it.}
+\label{fig:scheme}
+\end{figure}
+
+\textbf{Discretisation.} With $c_i^n \approx c(x_i, t_n)$, a step $\Delta x = 5$~m and $\Delta t = 10$~s, let
+$a = K\Delta t/\Delta x^2$, $\nu = u\Delta t/\Delta x$ and $r = \Delta t/\tau$. The implicit Euler scheme, with
+centred diffusion and upwind advection, reads
+\begin{equation}
+-\big(a + \nu^+\big)\, c_{i-1}^{n+1} + \big(1 + 2a + r + |\nu|\big)\, c_i^{n+1} - \big(a + \nu^-\big)\, c_{i+1}^{n+1}
+ = c_i^n + \Delta t\, S_i^{n+1},
+\qquad \nu^\pm = \max(\pm\nu, 0).
+\end{equation}
+The matrix is tridiagonal, strictly diagonally dominant, with negative off-diagonal coefficients: it is an
+M-matrix. The scheme is therefore stable and keeps concentrations positive whatever $\Delta t$, which is not the
+case of the Crank-Nicolson scheme tried first: with a diffusion number $a \approx 30$, it produced spurious
+oscillations near the road. The price to pay is a numerical diffusion of at most $|u|\Delta x/2 \approx
+6$~m$^2$/s, small compared with $K$.
+
+\textbf{Discrete Green's function.} Equation~\eqref{eq:pde} is linear in $q$. We therefore solve once and for all
+the 24 problems in which the road emits 1~mg/m/s during a single hour $j$ of the day, in periodic regime (two days
+of simulation, keeping only the second). This gives the matrix $G_{hj}$ (µg/m$^3$ at the station at hour $h$ per
+mg/m/s emitted at hour $j$) and the fields $c_j(x,h)$. For any emission profile,
+\begin{equation}
+\mathrm{NO}_2^{\text{station}}(h) = c_b + \sum_{j=0}^{23} G_{hj}\, q_j .
+\end{equation}
+
+\subsection{Inverse problem}
+
+We look for the hourly profile $q \ge 0$ and the background $c_b \ge 0$ that reproduce the mean observed profile
+$\mathbf{y}$ of working days (2023-2026):
+\begin{equation}
+\min_{q \ge 0,\ c_b \ge 0}\ \big\lVert G q + c_b \mathbf{1} - \mathbf{y}\big\rVert_2^2 + \lambda^2 \bar G^2\, \lVert D q\rVert_2^2 ,
+\end{equation}
+where $(Dq)_j = q_j - q_{j+1}$ (cyclically) penalises jumps from one hour to the next and $\bar G$ puts both terms on
+the same scale. This is a least-squares problem under a positivity constraint, solved exactly by the Lawson-Hanson
+NNLS algorithm. The parameter $\lambda$ is chosen at the elbow of the ``goodness of fit versus roughness'' curve:
+$\lambda = 10$.
+
+\subsection{Linear programme for deliveries}
+
+For each hour $j$, define the exposure per unit emitted $e_j = \frac{1}{24}\sum_h \overline{c_j(\cdot,h)}^{\,\Omega}$,
+the mean concentration created over the inhabited band $\Omega$. Two configurations are studied: the Promenade, with
+the sea on one side and housing over 500~m on the other, and an inner street, lined with housing on both sides over
+300~m. Deliveries are assumed to account for a share $\varphi = 30\%$ of local traffic NO$_x$ emissions (vans and
+heavy goods vehicles emit far more per kilometre than cars; 20 and 40\% are tested), and to be distributed today like
+traffic between 6~am and 8~pm. With $p_j$ the non-delivery traffic, unchanged, and $Y = \varphi \sum_j q_j$ the total
+volume to deliver, the programme is
+\begin{equation}
+\begin{aligned}
+\min_{y \in \mathbb{R}^{24}}\quad & \sum_{j=0}^{23} e_j\, y_j \\
+\text{s.t.}\quad & \textstyle\sum_j y_j = Y \quad \text{(everything is delivered)},\\
+& 0 \le y_j \le \min\big(\max_k q_k - p_j,\ 0.15\,Y\big) \quad \text{(capacity)},\\
+& y_j = 0 \ \text{outside the authorised slot} .
+\end{aligned}
+\end{equation}
+The capacity bound forbids creating an hour busier than the current traffic peak and caps deliveries in any single
+hour at 15\% of the volume (number of loading bays). Three slots are compared: 6~am -- 8~pm (current hours), 5~am --
+10~pm (extended hours) and round the clock (quiet night deliveries). The problem is solved with the HiGHS algorithm in
+\texttt{scipy}. Since the cost is linear and the constraints are bounds, the solution fills the hours in increasing
+order of $e_j$ until the volume is exhausted: it is a fractional knapsack problem, and the shadow price of the volume
+constraint is the exposure of the last hour used.
+
+%=============================================================
+\FloatBarrier
+\section{Results}
+
+\subsection{The rhythms of the flows}
+
+NO$_2$ on the Promenade faithfully follows the city's schedule (figure~\ref{fig:profile}). It is lowest around
+5~am ($8.8$~µg/m$^3$ on a working day), rises with the morning rush hour, dips in the afternoon and peaks at
+$37.1$~µg/m$^3$ around 7~pm. On Sundays the whole curve drops: the mean is 77\% of that of a working day. The MSTL
+decomposition confirms the hierarchy of rhythms: the daily cycle carries \textbf{57\%} of the variance of the
+logarithm, the weekly cycle 11\%, the trend 6\% and the residual 26\%. Over the year, background NO$_2$ (Arson)
+rises by 70\% between spring and winter, when the boundary layer is thinnest, while ozone follows the opposite
+pattern, peaking in summer.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1, horizontal sep=1.6cm}, width=0.5\linewidth, height=5.6cm]
+\nextgroupplot[xlabel={Local time (h)}, ylabel={NO$_2$ (µg/m$^3$)}, xmin=0, xmax=23, xtick={0,4,...,24}, ymin=0,
+  legend style={at={(0.02,0.98)}, anchor=north west, font=\scriptsize}]
+\addplot[seriesA] table[x=h, y=week] {\profile}; \addlegendentry{Promenade, working days}
+\addplot[seriesB] table[x=h, y=sat] {\profile}; \addlegendentry{Promenade, Saturday}
+\addplot[seriesC] table[x=h, y=sun] {\profile}; \addlegendentry{Promenade, Sunday}
+\addplot[seriesD] table[x=h, y=background] {\profile}; \addlegendentry{Arson (background), working days}
+\nextgroupplot[xlabel={Month}, ylabel={Concentration (µg/m$^3$)}, xmin=1, xmax=12, xtick={1,...,12}, ymin=0,
+  legend style={at={(0.5,0.98)}, anchor=north, font=\scriptsize}]
+\addplot[seriesA] table[x=m, y=no2_P] {\monthly}; \addlegendentry{NO$_2$ Promenade}
+\addplot[seriesB] table[x=m, y=no2_A] {\monthly}; \addlegendentry{NO$_2$ Arson}
+\addplot[seriesC] table[x=m, y=o3_A] {\monthly}; \addlegendentry{Ozone Arson}
+\addplot[seriesD] table[x=m, y=pm25_A] {\monthly}; \addlegendentry{PM2.5 Arson}
+\end{groupplot}
+\end{tikzpicture}
+\caption{Left: mean hourly NO$_2$ profile (2023-2026). The evening peak exceeds the morning one: traffic then meets
+an air layer that is settling. Right: monthly profile (2021-2026).}
+\label{fig:profile}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1, horizontal sep=1.6cm}, width=0.5\linewidth, height=5.2cm]
+\nextgroupplot[xlabel={Day of the week}, ylabel={Weekly component $S^{(168)}$}, xmin=0, xmax=168,
+  xtick={12,36,...,156}, xticklabels={Mon,Tue,Wed,Thu,Fri,Sat,Sun}, extra x ticks={24,48,...,144},
+  extra x tick labels={}, extra x tick style={grid=major, tick style={draw=none}}]
+\addplot[seriesA, line width=0.9pt] table[x=h, y=s168] {\week};
+\addplot[guide, domain=0:168] {0};
+\nextgroupplot[xlabel={$\ln$ ventilation (m$^2$/s)}, ylabel={Daily NO$_2$ (µg/m$^3$)}, ymin=0, ymax=70]
+\addplot[scatter dots=colorA, mark size=0.8pt] table[x=lv, y=no2] {data/ventilation_scatter.dat};
+\end{groupplot}
+\end{tikzpicture}
+\caption{Left: weekly cycle extracted by MSTL (logarithm, December 2025 -- November 2026); the weekend clearly stands
+out. Right: daily NO$_2$ against ventilation (900 randomly drawn days); the weather scatters the points but weighs less
+than the calendar.}
+\label{fig:mstl}
+\end{figure}
+
+\subsection{Weather, traffic and the trend}
+
+The regression explains 49\% of the variance of daily NO$_2$ (1,086 days, 2021-2026), which is expected for such a noisy
+daily series. All effects go in the expected physical direction:
+\begin{itemize}
+\item a working day has \textbf{30\%} more NO$_2$ than a Sunday, and a public holiday \textbf{29\%} less than an
+ordinary day: this is the direct trace of travel flows;
+\item doubling ventilation reduces NO$_2$ by 3\% (elasticity $-0.042$, interval $[-0.067;\,-0.018]$), and a rainy day
+by 6\%; the effect is small because ventilation is read at the model grid point, at 0.25° resolution, and only twice a
+day;
+\item at equal weather and calendar, NO$_2$ \textbf{falls by 10.1\% per year} (95\% interval: $8.9$ to $11.2\%$).
+\end{itemize}
+
+\begin{table}[htbp]
+\centering\small
+\caption{Regression of daily NO$_2$ at the Promenade (log), 2021-2026, Newey-West standard errors.}
+\label{tab:reg}
+\begin{tabular}{@{}lccl@{}}
+\toprule
+Variable & Coefficient & Std.\ error & Interpretation \\
+\midrule
+Monday to Friday (mean, ref.\ Sunday) & $+0.260$ & $0.02$ & $+30\%$ NO$_2$ \\
+Saturday & $+0.141$ & $0.018$ & $+15\%$ \\
+Public holiday & $-0.349$ & $0.101$ & $-29\%$ \\
+1 -- 20 August & $+0.028$ & $0.048$ & not significant \\
+$\ln$ ventilation & $-0.042$ & $0.013$ & elasticity \\
+Rain ($>1$~mm) & $-0.058$ & $0.025$ & $-6\%$ \\
+Maximum temperature (°C) & $+0.014$ & $0.004$ & $+1.4\%$ per degree \\
+Trend (per year) & $-0.106$ & $0.006$ & $-10.1\%$ per year \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+This decline does not come from less traffic. On the A8 at Nice, the TMJA reaches $83{,}427$ vehicles per day in 2024
+(9\% of them heavy goods vehicles) and rises by $1.9\%$ between 2023 and 2024. If NO$_2$ falls by 10\% per year while
+volumes rise by 2\%, emissions \emph{per vehicle} fall by about 11\% per year: this is the effect of fleet renewal
+(Euro 6 standards, electric vehicles) and of the Metropolis's low-emission zone.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.92\linewidth, height=5.4cm, xlabel={Year}, ylabel={NO$_2$ (µg/m$^3$)},
+  xmin=2021.2, xmax=2026.95, ymin=0, xtick={2022,...,2026},
+  xticklabel style={/pgf/number format/1000 sep=}, legend style={at={(0.98,0.98)}, anchor=north east}]
+\addplot[colorE, line width=0.8pt] table[x=month, y=raw] {\adjusted}; \addlegendentry{Measured (monthly mean)}
+\addplot[seriesA] table[x=month, y=adjusted] {\adjusted}; \addlegendentry{At constant weather}
+\addplot[guide, dashed, domain=2021.2:2026.95] {10}; \addlegendentry{WHO annual guideline}
+\end{axis}
+\end{tikzpicture}
+\caption{Monthly NO$_2$ at the Promenade, measured and weather-adjusted. The adjustment smooths out exceptionally windy
+or calm months and reveals the steady decline in emissions.}
+\label{fig:adjusted}
+\end{figure}
+
+\subsection{The 2020 lockdown: how much traffic weighs}
+
+During the first lockdown, at equal weather, NO$_2$ fell by \textbf{57\%} at the Promenade (95\% interval: 54 to 61\%)
+and by 45\% at Arson (figure~\ref{fig:lockdown}). This figure is consistent with the 69\% drop in NO$_x$ near Nice's main
+roads reported over the same period by Atmo France, the federation of air quality observatories. Fine particles, on the
+other hand, did not fall ($+10\%$ effect at the Promenade, not significant) and ozone rose by 16\%: less fresh NO means
+less ozone destroyed. The second, looser lockdown left almost no trace ($-3\%$).
+
+\begin{keybox}
+\textbf{Key point.} Traffic explains \textbf{at least 57\%} of the NO$_2$ measured at the side of the Promenade.
+Reducing or shifting flows acts strongly on NO$_2$, little on fine particles, and can raise ozone.
+\end{keybox}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.92\linewidth, height=5.4cm, xlabel={Days since 1 January 2020},
+  ylabel={7-day mean (µg/m$^3$)}, xmin=-30, xmax=210, ymin=0,
+  legend style={at={(0.98,0.98)}, anchor=north east, font=\scriptsize}]
+\fill[black!8] (axis cs:76,0) rectangle (axis cs:130,80);
+
+\addplot[seriesD, line width=0.8pt] table[x=day, y=no2_P_2019] {\lockdown}; \addlegendentry{NO$_2$ Promenade, same period of 2019}
+\addplot[seriesA] table[x=day, y=no2_P] {\lockdown}; \addlegendentry{NO$_2$ Promenade, 2020}
+\addplot[seriesB] table[x=day, y=no2_A] {\lockdown}; \addlegendentry{NO$_2$ Arson, 2020}
+\addplot[seriesC] table[x=day, y=o3_A] {\lockdown}; \addlegendentry{Ozone Arson, 2020}
+\node[font=\scriptsize, fill=white, inner sep=1pt] at (axis cs:103,6) {lockdown};
+\end{axis}
+\end{tikzpicture}
+\caption{The first lockdown (17 March -- 10 May 2020, shaded): NO$_2$ collapses, ozone rises.}
+\label{fig:lockdown}
+\end{figure}
+
+\subsection{Forecast of flows and pollution up to 2030}
+
+The SARIMAX model estimates a slope of $-9.7\%$ per year, a month-to-month memory $\phi = 0.59$ and an annual
+seasonality $\Phi = 0.30$. In validation, over the 21 measured months of 2025-2026, its mean absolute error is
+\textbf{1.0~µg/m$^3$}, against 2.4~µg/m$^3$ for the ``same month last year'' forecast, with a bias of
+$-0.36$~µg/m$^3$. Extended, the series gives an annual mean of $16.3$~µg/m$^3$ in 2027 and \textbf{11.9~µg/m$^3$ in
+2030}, with a 95\% interval of $9.1$ to $15.3$~µg/m$^3$ (figure~\ref{fig:forecast}). The share of days above the WHO
+daily guideline has already fallen from 93\% in 2019 to 3\% in 2026.
+
+On the flow side, extending the growth observed on the A8, traffic would be 12\% higher in 2030 than in 2024
+(figure~\ref{fig:flows}). Pollution falls nonetheless, but more and more slowly in absolute terms, and the last step
+towards the WHO guideline is the hardest: this is where the organisation of flows takes over from technology.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.92\linewidth, height=5.6cm, xlabel={Year}, ylabel={Monthly NO$_2$ (µg/m$^3$)},
+  xmin=2019, xmax=2031, ymin=0, xtick={2019,...,2031}, xticklabel style={/pgf/number format/1000 sep=, font=\scriptsize},
+  legend style={at={(0.98,0.98)}, anchor=north east, font=\scriptsize}]
+\addplot[name path=high, draw=none, forget plot] table[x=month, y=high] {\forecast};
+\addplot[name path=low, draw=none, forget plot] table[x=month, y=low] {\forecast};
+\addplot[colorA!20] fill between[of=high and low]; \addlegendentry{95\% interval}
+\addplot[colorE, line width=0.8pt] table[x=month, y=obs] {\observed}; \addlegendentry{Observed}
+\addplot[seriesA] table[x=month, y=mean] {\forecast}; \addlegendentry{SARIMAX forecast}
+\addplot[guide, dashed, domain=2019:2031] {20}; \addlegendentry{EU limit from 2030}
+\addplot[guide, densely dotted, domain=2019:2031] {10}; \addlegendentry{WHO guideline}
+\end{axis}
+\end{tikzpicture}
+\caption{Monthly NO$_2$ at the Promenade, observed from 2019 to 2026 and forecast up to 2030.}
+\label{fig:forecast}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.7\linewidth, height=5cm, xlabel={Year}, ylabel={A8 traffic (2024 = 100)},
+  xmin=2024, xmax=2030, ymin=80, ymax=120, xticklabel style={/pgf/number format/1000 sep=}, axis y line*=left,
+  legend style={at={(0.02,0.02)}, anchor=south west, font=\scriptsize}]
+\addplot[seriesB, mark=square*, mark options={solid}] table[x=year, y=volume] {\flows}; \label{l:vol}
+\end{axis}
+\begin{axis}[width=0.7\linewidth, height=5cm, xmin=2024, xmax=2030, ymin=0, ymax=25, axis y line*=right,
+  axis x line=none, ylabel={Annual NO$_2$ (µg/m$^3$)}, grid=none,
+  legend style={at={(0.98,0.98)}, anchor=north east, font=\scriptsize}]
+\addlegendimage{/pgfplots/refstyle=l:vol}\addlegendentry{Traffic (A8 trend)}
+\addplot[seriesA, mark=*] table[x=year, y=no2] {\flows}; \addlegendentry{NO$_2$ (observed then forecast)}
+\end{axis}
+\end{tikzpicture}
+\caption{Flows rise, pollution falls: the gap measures the technical progress of the vehicle fleet.}
+\label{fig:flows}
+\end{figure}
+
+\subsection{The physics of transport: breeze, boundary layer and plume}
+
+The GFS analyses of the last year describe a clear breeze cycle (figure~\ref{fig:forcing}): the wind blows towards the
+sea at night and in the morning ($-2.2$~m/s at 1~am), switches towards the land around 10:30~am, reaches $+1.8$~m/s in
+the early afternoon and switches back around 6:30~pm. The boundary layer grows from 90~m at night to more than 700~m in
+the afternoon. The scheme stays stable and positive; the cell Péclet number is at most $1.3$.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.62\linewidth, height=4.8cm, xlabel={Local time (h)}, xmin=0, xmax=24, xtick={0,4,...,24},
+  ylabel={Sea $\to$ land wind $u$ (m/s)}, ymin=-3, ymax=3, axis y line*=left,
+  legend style={at={(0.02,0.98)}, anchor=north west, font=\scriptsize}]
+\addplot[guide, domain=0:24] {0};
+\addplot[seriesA] table[x=h, y=u] {\forcing}; \label{l:u}
+\end{axis}
+\begin{axis}[width=0.62\linewidth, height=4.8cm, xmin=0, xmax=24, axis x line=none, axis y line*=right,
+  ylabel={Boundary layer $h$ (m)}, ymin=0, ymax=800, grid=none,
+  legend style={at={(0.02,0.98)}, anchor=north west, font=\scriptsize}]
+\addlegendimage{/pgfplots/refstyle=l:u}\addlegendentry{Wind $u(t)$}
+\addplot[seriesB] table[x=h, y=hcl] {\forcing}; \addlegendentry{Boundary layer $h(t)$}
+\end{axis}
+\end{tikzpicture}
+\caption{Meteorological forcing of the PDE: wind component perpendicular to the coast and boundary-layer height (means
+of the GFS analyses, December 2025 -- November 2026).}
+\label{fig:forcing}
+\end{figure}
+
+The inverse problem reproduces the observed profile with a coefficient of determination of \textbf{0.91} and a
+root-mean-square error of 2.5~µg/m$^3$, for a background of 13.6~µg/m$^3$ (figure~\ref{fig:inverse}). The recovered
+emission profile is almost zero between 3 and 6~am, rises from 8~am, peaks between noon and 2~pm, and stays high in the
+evening. Daytime emissions (7~am -- 8~pm) are 2.9 times those at night. The model attributes a large part of the 7~pm
+peak not to extra traffic but to the breeze switch and the settling of the boundary layer: the air stagnates just as the
+city goes home. According to the model, the Promenade itself produces \textbf{40\%} of the NO$_2$ measured at its side;
+the background, which contains traffic from the rest of the city, accounts for the rest. This figure is compatible with
+the lockdown bound ($\ge 57\%$ for total traffic). Figure~\ref{fig:section} shows the plume: at 2~pm, the breeze pushes
+it a kilometre into the city; at 7~pm, the calm air keeps it concentrated around the road.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.62\linewidth, height=5cm, xlabel={Local time (h)}, xmin=0, xmax=23, xtick={0,4,...,24},
+  ylabel={NO$_2$ (µg/m$^3$)}, ymin=0, ymax=45, axis y line*=left,
+  legend style={at={(0.02,0.98)}, anchor=north west, font=\scriptsize}]
+\addplot[only marks, mark=*, mark size=1.6pt, colorE] table[x=h, y=obs] {\inverse}; \label{l:obs}
+\addplot[seriesA] table[x=h, y=fit] {\inverse}; \label{l:fit}
+\end{axis}
+\begin{axis}[width=0.62\linewidth, height=5cm, xmin=0, xmax=23, axis x line=none, axis y line*=right,
+  ylabel={Emissions $q$ (relative)}, ymin=0, ymax=1.6, grid=none,
+  legend style={at={(0.02,0.98)}, anchor=north west, font=\scriptsize}]
+\addlegendimage{/pgfplots/refstyle=l:obs}\addlegendentry{Observed (working days)}
+\addlegendimage{/pgfplots/refstyle=l:fit}\addlegendentry{Calibrated PDE}
+\addplot[ybar, /pgf/bar width=4pt, fill=colorB!50, draw=colorB] table[x=h, y=q] {\inverse}; \addlegendentry{Recovered emissions}
+\end{axis}
+\end{tikzpicture}
+\caption{Inverse problem: hourly profile of traffic emissions which, propagated by the PDE, reproduces the measured NO$_2$.}
+\label{fig:inverse}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.92\linewidth, height=5.2cm, xlabel={Distance from the sea $x$ (m); road between 0 and 40~m},
+  ylabel={NO$_2$ (µg/m$^3$)}, xmin=-600, xmax=1600, ymin=10,
+  legend style={at={(0.98,0.98)}, anchor=north east, font=\scriptsize}]
+\fill[black!8] (axis cs:-600,10) rectangle (axis cs:0,100);
+\node[font=\scriptsize, anchor=north west] at (axis cs:-590,60) {sea};
+\addplot[seriesC] table[x=x, y=h04] {\crosssec}; \addlegendentry{4~am}
+\addplot[seriesA] table[x=x, y=h14] {\crosssec}; \addlegendentry{2~pm, sea breeze}
+\addplot[seriesB] table[x=x, y=h19] {\crosssec}; \addlegendentry{7~pm, calm air}
+\end{axis}
+\end{tikzpicture}
+\caption{Cross-section of the NO$_2$ plume computed by the PDE, across the Promenade, at three times of day.}
+\label{fig:section}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.8\linewidth, height=6.2cm, view={0}{90}, xlabel={Distance from the sea $x$ (m)}, ylabel={Local time (h)},
+  xmin=-400, xmax=800, ymin=0, ymax=24, ytick={0,4,...,24}, colormap name=heat, colorbar,
+  colorbar style={ylabel={NO$_2$ (µg/m$^3$)}, font=\small}, axis on top, grid=none, enlargelimits=false]
+\addplot3[surf, shader=interp, mesh/ordering=x varies, mesh/cols=61] table[x index=1, y index=0, z index=2] {data/map_hx.dat};
+\draw[white, dashed, thick] (axis cs:0,0) -- (axis cs:0,24);
+\draw[white, dashed, thick] (axis cs:40,0) -- (axis cs:40,24);
+\end{axis}
+\end{tikzpicture}
+\caption{Concentration computed by the PDE, hour by hour, across the Promenade (road between the two white lines). In
+the morning and evening, around the breeze switches, the plume stagnates near the road; in the afternoon, it is pushed
+into the city and diluted; at night, it heads out to sea.}
+\label{fig:map_hx}
+\end{figure}
+
+\subsection{When to deliver? The optimisation}
+
+The exposure per gram emitted varies by a factor of more than 10 depending on the hour (figure~\ref{fig:expo}), and not
+in the same way depending on the place. On the \textbf{Promenade}, the land breeze carries night-time emissions out to
+sea, where nobody lives: a gram emitted at 3~am costs residents almost nothing, whereas a gram emitted at 9~am or 5~pm,
+when the breeze switches, costs the most. In an \textbf{inner street}, inhabited on both sides, the wind direction
+matters little and the boundary-layer height is what counts: the least costly hours are in the middle of the day,
+between 11~am and 4~pm, and the night becomes unfavourable.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.92\linewidth, height=5cm, xlabel={Hour of emission}, ylabel={Exposure per unit emitted (relative)},
+  xmin=-0.5, xmax=23.5, xtick={0,2,...,22}, ymin=0, ybar, /pgf/bar width=5pt,
+  legend style={at={(0.02,0.98)}, anchor=north west, font=\scriptsize}]
+\addplot[fill=colorA!60, draw=colorA] table[x=h, y=promenade] {\expo}; \addlegendentry{Promenade residents}
+\addplot[fill=colorB!60, draw=colorB, postaction={pattern=north east lines}] table[x=h, y=street] {\expo}; \addlegendentry{Inner-street residents}
+\end{axis}
+\end{tikzpicture}
+\caption{Exposure cost of one gram of NO$_x$ depending on the hour it is emitted (mean $= 1$). This is the vector $e$ of
+the linear programme.}
+\label{fig:expo}
+\end{figure}
+
+The results of the linear programme are summarised in table~\ref{tab:optim} and figure~\ref{fig:optim}. Without removing
+a single vehicle, simply shifting deliveries reduces the exposure of Promenade residents by \textbf{29\%} within current
+hours, by \textbf{37\%} with hours extended to 5~am -- 10~pm and by 39\% with night deliveries. For the inner street, the
+gain is \textbf{12\%}, whatever the authorised slot, because the optimum lies in the middle of the day. The result is
+robust: with $K_0 = 15$ or $60$~m$^2$/s and a lifetime of 1 to 4~hours, the gain on the Promenade stays between 33 and
+38\%; it is proportional to the delivery share $\varphi$ (25\% for $\varphi = 0.2$, 50\% for $\varphi = 0.4$).
+
+\begin{table}[htbp]
+\centering\small
+\caption{Gains from optimising delivery slots ($\varphi = 30\%$, at most 15\% of the volume per hour).}
+\label{tab:optim}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Authorised slot & Hours used & Residents' exposure & Mean NO$_2$ at the station \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Promenade (sea on one side)}}\\
+6~am -- 8~pm & 6-8~am, noon-2~pm, 7~pm & $-29\%$ & $+2\%$ \\
+5~am -- 10~pm & 5-8~am, 7-9~pm & $-37\%$ & $+8\%$ \\
+Round the clock & midnight-6~am & $-39\%$ & $+6\%$ \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Inner street (inhabited on both sides)}}\\
+all slots & 7~am, 11~am-4~pm & $-12\%$ & $-5\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1, horizontal sep=1.4cm}, width=0.5\linewidth, height=5cm,
+  xmin=-0.5, xmax=23.5, xtick={0,4,...,20}, ymin=0, ymax=0.17, ybar, /pgf/bar width=2.4pt,
+  xlabel={Hour}, legend style={at={(0.02,0.98)}, anchor=north west, font=\scriptsize},
+  yticklabel={\pgfmathparse{100*\tick}\pgfmathprintnumber[fixed,precision=0]{\pgfmathresult}\%}]
+\nextgroupplot[title={\small Promenade, 5~am -- 10~pm}, ylabel={Share of deliveries}]
+\addplot[fill=colorE!50, draw=colorE] table[x=h, y=before] {\optP}; \addlegendentry{Current}
+\addplot[fill=colorA!70, draw=colorA] table[x=h, y=after] {\optP}; \addlegendentry{Optimised}
+\nextgroupplot[title={\small Inner street}]
+\addplot[fill=colorE!50, draw=colorE] table[x=h, y=before] {\optS}; \addlegendentry{Current}
+\addplot[fill=colorB!70, draw=colorB] table[x=h, y=after] {\optS}; \addlegendentry{Optimised}
+\end{groupplot}
+\end{tikzpicture}
+\caption{Hourly distribution of deliveries before and after optimisation.}
+\label{fig:optim}
+\end{figure}
+
+Two lessons deserve emphasis. First, there is a \emph{trade-off}: on the Promenade, shifting deliveries to dawn or
+evening slightly increases the concentration at the kerbside (up to $+8\%$), because the air there is less mixed, but
+sends the pollution out to sea instead of into residents' windows. The indicator being optimised, the concentration at
+the monitoring point or the exposure of residents, therefore changes the decision. Second, there is no single rule: the
+right hour depends on the geometry of the street. As for infrastructure, assuming one delivery every two days for each
+of the $27{,}297$ establishments recorded, Nice receives around $13{,}600$ deliveries a day; with a 20-minute stop on
+average, about 680 loading bays are occupied simultaneously at the busiest hour, before as after optimisation. The
+optimal schedule therefore requires no more loading bays; it requires bays \emph{open earlier and later}, and quiet
+vehicles for the morning and evening slots.
+
+\FloatBarrier
+\subsection{Scenarios for 2030}
+
+The trend forecast is combined with the minimum traffic share derived from the lockdown ($s \ge 0.57$): a cut of $x\%$
+in traffic emissions lowers NO$_2$ by at least $0.57\,x\%$.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Expected mean NO$_2$ in 2030 at the Promenade depending on the levers (cautious bound $s = 0.57$).}
+\label{tab:scen}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Scenario & \shortstack{Emission\\cut} & \shortstack{NO$_2$ 2030\\(µg/m$^3$)} & \shortstack{Gap to WHO\\guideline} \\
+\midrule
+Trend (SARIMAX) & -- & $11.9$ & $+1.9$ \\
+Modal shift (10\% fewer cars) & $7\%$ & $11.5$ & $+1.5$ \\
+Half of deliveries electric & $15\%$ & $10.9$ & $+0.9$ \\
+Both combined & $21\%$ & $10.5$ & $+0.5$ \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+{\footnotesize In addition, for the same volume, deliveries at the optimal hours reduce residents' exposure by 37\%
+(Promenade) or 12\% (inner street).}
+\end{table}
+
+\begin{keybox}
+\textbf{Key point.} In 2030, the trend alone brings NO$_2$ on the Promenade down to $11.9$~µg/m$^3$, half the new EU
+limit. Reaching the WHO guideline requires combining levers: fewer cars, clean deliveries, and deliveries at the right
+hours, which reduce the actual exposure of residents far more than the mean measured at the roadside.
+\end{keybox}
+
+%=============================================================
+\FloatBarrier
+\section{Conclusion and limitations}
+
+\textbf{Conclusion.} Open data make it possible to answer the question with figures. Transport flows imprint their
+rhythm on NO$_2$ in Nice: a dominant daily cycle, a Sunday dip, a collapse during the lockdown. Traffic explains at least
+57\% of roadside NO$_2$. Pollution falls by 10\% per year at equal weather while flows rise, thanks to technical progress,
+and should reach 12~µg/m$^3$ in 2030. To go further without penalising economic activity, the cheapest lever is
+\emph{temporal}: by combining a transport PDE with a linear programme, we show that organising deliveries according to the
+breeze and the height of the air layer reduces residents' exposure by 12 to 37\% depending on the configuration, without
+a single vehicle fewer. The operational recommendation is twofold: extend delivery hours on coastal roads, where the land
+breeze carries pollution out to sea, and favour the middle of the day in inner streets.
+
+\textbf{Limitations.} They are real and should be stated frankly.
+\begin{itemize}
+\item \emph{Traffic is not measured directly.} No hourly count in Nice was accessible; traffic is read through NO$_2$,
+which mixes vehicle volume and unit emissions. The emission profile recovered by the inverse problem probably
+underestimates the evening peak: the model explains the 7~pm peak by the weather rather than by traffic, partly because
+the breeze and the boundary layer are only known at the four daily analyses of the GFS model, smoothed by a spline.
+\item \emph{The PDE is deliberately simple.} One dimension, one road, uniform wind, linear loss and no explicit ozone
+chemistry; real streets are built-up canyons where air circulates differently. The orders of magnitude are robust to the
+parameters tested; the precise values are not.
+\item \emph{The logistics assumptions are orders of magnitude.} The share of deliveries in emissions (30\%) and the number
+of deliveries per establishment are not measured here; the gains are given for a range of values. Night-noise, labour
+and shop-hour constraints are not included in the programme.
+\item \emph{The forecast extends a trend.} A 10\% annual decline cannot last indefinitely: once the fleet is largely
+renewed, the slope will flatten. The 2030 trend scenario is therefore rather optimistic, and the confidence interval does
+not reflect this risk of a break.
+\item \emph{The data have gaps.} The Promenade station measured little in 2021-2022, the GFS model weather is only
+available from March 2021 and at 25~km resolution, and the Nice airport station stops at the end of September 2026 in the
+archive. SIRENE is replaced by Overture Maps, whose coverage of small establishments is less exhaustive.
+\end{itemize}
+
+These limitations point to natural next steps: hourly traffic counts from the Metropolis to replace the proxy, a
+two-dimensional street-canyon model, and a multi-objective optimisation that adds noise and the cost of night work to
+exposure.
+
+\end{document}
