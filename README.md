@@ -7,11 +7,9 @@ Time series · advection-diffusion PDE · inverse problem · linear optimisation
 
 <sub>The gaps in the curve are interruptions of the monitoring station, left as they are.</sub>
 
-📄 [PDF report (14 pages)](nice_traffic_pollution_report.pdf) · 🎬 [Explainer video (3 min 14)](video/nice_traffic_pollution_video.mp4)
+📄 [PDF report (14 pages)](nice_traffic_pollution_report.pdf) · 🎬 [Explainer video (3 min 14)](video/nice_traffic_pollution_video.mp4) · 🇫🇷 [French version of this project](https://github.com/Ashraf-Parasha/flux-pollution-nice)
 
-French version of this project: [flux-pollution-nice](https://github.com/Ashraf-Parasha/flux-pollution-nice)
-
-## Problem statement
+## Research question
 
 The question of an internship carried out in Nice, revisited here with open data. Traffic on the A8 motorway is
 rising, so are deliveries in the city, and the Promenade des Anglais runs along the sea with a breeze that changes
