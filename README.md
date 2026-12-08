@@ -1,5 +1,9 @@
 # Traffic, Logistics and Air Pollution in Nice
 
+> **A follow-up to my internship** at the Mediterranean Institute for Risk, Environment and Sustainable
+> Development (IMREDD) in Nice, from May to August 2025. The data, calculations and results presented here
+> were produced after the internship, from open data.
+
 **How can transport and logistics flows in Nice be optimised while reducing air pollution?**
 Time series · advection-diffusion PDE · inverse problem · linear optimisation · Python, statsmodels, SciPy, Manim
 
@@ -7,11 +11,11 @@ Time series · advection-diffusion PDE · inverse problem · linear optimisation
 
 <sub>The gaps in the curve are interruptions of the monitoring station, left as they are.</sub>
 
-📄 [PDF report (14 pages)](nice_traffic_pollution_report.pdf) · 🎬 [Explainer video (3 min 14)](video/nice_traffic_pollution_video.mp4) · 🇫🇷 [French version of this project](https://github.com/Ashraf-Parasha/flux-pollution-nice)
+📄 [PDF report (15 pages)](nice_traffic_pollution_report.pdf) · 🎬 [Explainer video (3 min 14)](video/nice_traffic_pollution_video.mp4) · 🇫🇷 [French version of this project](https://github.com/Ashraf-Parasha/flux-pollution-nice)
 
 ## Research question
 
-The question of an internship carried out in Nice, revisited here with open data. Traffic on the A8 motorway is
+The question of my internship at IMREDD (Nice, May to August 2025), revisited here with open data. Traffic on the A8 motorway is
 rising, so are deliveries in the city, and the Promenade des Anglais runs along the sea with a breeze that changes
 direction during the day. **Can we measure the share of traffic in pollution, forecast its trend, and reduce the
 exposure of residents without taking vehicles off the road?**
@@ -105,7 +109,7 @@ ffmpeg -i media/videos/scene_nice_traffic/1080p30/nice_traffic_en.mp4 -i music.w
 | `tables/` | Weather regression coefficients and the discrete Green's function |
 | `video/` | Explainer video, its scene and its soundtrack |
 | `report/` | LaTeX source of the report and the data of its figures |
-| `nice_traffic_pollution_report.pdf` | 14-page report |
+| `nice_traffic_pollution_report.pdf` | 15-page report |
 
 ---
 
